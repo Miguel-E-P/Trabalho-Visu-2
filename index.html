@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Painel interativo para explorar participação e desempenho no ENEM por escola e estado, entre 2005 e 2015." />
+  <title>ENEM em perspectiva — Visual Analytics</title>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin />
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "d3": "https://cdn.jsdelivr.net/npm/d3@7.9.0/+esm",
+        "@duckdb/duckdb-wasm": "https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@1.5.5/+esm"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-mark" aria-hidden="true">E</div>
+      <div class="brand-copy">
+        <p class="eyebrow">VISUAL ANALYTICS · ENEM 2005—2015</p>
+        <h1>ENEM em perspectiva</h1>
+        <p class="subtitle">Participação e desempenho escolar no Brasil</p>
+      </div>
+      <div class="data-status" id="data-status" role="status" aria-live="polite">
+        <span class="status-dot"></span>
+        <span id="status-text">Preparando análise…</span>
+      </div>
+    </header>
+
+    <main>
+      <section class="intro-row">
+        <div>
+          <h2>Onde o ENEM reúne mais participantes — e onde o desempenho avançou?</h2>
+          <p>Explore a distribuição das participações por estado, compare a variação das médias e aprofunde a análise em um estado.</p>
+        </div>
+        <div class="intro-note">
+          <span class="note-icon" aria-hidden="true">i</span>
+          <span>Os dados são agregados por escola e ano. As médias estaduais são ponderadas pelo número de participantes.</span>
+        </div>
+      </section>
+
+      <section class="control-panel" aria-label="Filtros da análise">
+        <div class="control-block">
+          <label for="metric-select">Indicador de desempenho</label>
+          <select id="metric-select" disabled>
+            <option value="NU_MEDIA_CN">Ciências da Natureza</option>
+            <option value="NU_MEDIA_CH">Ciências Humanas</option>
+            <option value="NU_MEDIA_LP">Linguagens</option>
+            <option value="NU_MEDIA_MT">Matemática</option>
+            <option value="NU_MEDIA_RED">Redação</option>
+            <option value="NU_MEDIA_TOT">Média total (2005–2007)</option>
+          </select>
+        </div>
+        <div class="control-block year-controls">
+          <label>Intervalo de anos</label>
+          <div class="year-selects">
+            <div>
+              <span class="mini-label">De</span>
+              <select id="year-start" disabled></select>
+            </div>
+            <span class="year-separator">—</span>
+            <div>
+              <span class="mini-label">Até</span>
+              <select id="year-end" disabled></select>
+            </div>
+          </div>
+        </div>
+        <div class="control-block arrow-control">
+          <label for="arrows-toggle">Variação no mapa</label>
+          <button id="arrows-toggle" class="toggle-button" type="button" aria-pressed="true" disabled>
+            <span class="eye-icon" aria-hidden="true">◉</span>
+            <span id="arrows-toggle-label">Ocultar setas</span>
+          </button>
+        </div>
+        <div class="control-block reset-control">
+          <label>&nbsp;</label>
+          <button id="reset-button" class="reset-button" type="button" disabled>Restaurar filtros</button>
+        </div>
+      </section>
+
+      <div class="metric-note" id="metric-note" role="note">
+        Carregando as variáveis e verificando os anos com notas disponíveis…
+      </div>
+
+      <section class="main-grid">
+        <article class="panel map-panel">
+          <div class="panel-heading map-heading">
+            <div>
+              <p class="section-kicker">VISÃO GEOGRÁFICA</p>
+              <h2>Participação e variação por estado</h2>
+              <p class="panel-description" id="map-period-label">Participações acumuladas no período selecionado</p>
+            </div>
+            <div class="map-legend" aria-label="Legenda do mapa">
+              <div class="fill-legend">
+                <span>Menos participações</span>
+                <span class="gradient-bar" aria-hidden="true"></span>
+                <span>Mais</span>
+              </div>
+              <div class="arrow-legend">
+                <span><b class="legend-up">↑</b> Aumento</span>
+                <span><b class="legend-down">↓</b> Queda</span>
+                <span><b class="legend-flat">—</b> Estável</span>
+                <span><b class="legend-flat">·</b> Sem nota</span>
+              </div>
+            </div>
+          </div>
+          <div class="map-wrap" id="map-wrap">
+            <svg id="brazil-map" role="img" aria-label="Mapa do Brasil dividido por unidades da federação"></svg>
+            <div class="map-tooltip" id="map-tooltip" hidden></div>
+            <div class="map-loading" id="map-loading">
+              <div class="spinner"></div>
+              <span>Carregando mapa do Brasil…</span>
+            </div>
+          </div>
+          <div class="map-footnote" id="map-footnote">A cor representa o total de participações no período. A seta compara a primeira e a última nota disponíveis dentro do intervalo.</div>
+        </article>
+
+        <aside class="panel detail-panel">
+          <div class="panel-heading detail-heading">
+            <div>
+              <p class="section-kicker">DETALHAMENTO</p>
+              <h2 id="selected-state-title">Estado selecionado</h2>
+              <p class="panel-description" id="selected-state-subtitle">Clique em um estado no mapa.</p>
+            </div>
+            <select id="state-select" aria-label="Selecionar estado" disabled></select>
+          </div>
+
+          <div class="kpi-grid" aria-live="polite">
+            <div class="kpi-card">
+              <span class="kpi-label">Participações</span>
+              <strong id="kpi-participants">—</strong>
+              <span class="kpi-detail" id="kpi-participants-detail">no período</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Escolas</span>
+              <strong id="kpi-schools">—</strong>
+              <span class="kpi-detail">distintas no período</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Média anual</span>
+              <strong id="kpi-average">—</strong>
+              <span class="kpi-detail">média dos agregados anuais</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Variação</span>
+              <strong id="kpi-change">—</strong>
+              <span class="kpi-detail" id="kpi-change-detail">entre anos disponíveis</span>
+            </div>
+          </div>
+
+          <section class="chart-section trend-section">
+            <div class="chart-title-row">
+              <div>
+                <h3>Evolução do desempenho</h3>
+                <p id="trend-caption">Estado selecionado × Brasil</p>
+              </div>
+              <span class="chart-unit">pontos</span>
+            </div>
+            <div id="trend-chart" class="chart-box"></div>
+            <div class="chart-legend">
+              <span><i class="legend-line state-line"></i><span id="state-line-label">Estado</span></span>
+              <span><i class="legend-line brazil-line"></i>Brasil</span>
+            </div>
+          </section>
+
+          <section class="small-chart-grid">
+            <div class="chart-section">
+              <div class="chart-title-row">
+                <div>
+                  <h3>Dependência administrativa</h3>
+                  <p id="network-caption">Média por rede escolar</p>
+                </div>
+              </div>
+              <div id="network-chart" class="chart-box small-chart"></div>
+            </div>
+            <div class="chart-section">
+              <div class="chart-title-row">
+                <div>
+                  <h3>Localização</h3>
+                  <p id="location-caption">Urbana × rural</p>
+                </div>
+              </div>
+              <div id="location-chart" class="chart-box small-chart"></div>
+            </div>
+          </section>
+        </aside>
+      </section>
+
+      <section class="methodology-panel">
+        <div class="methodology-heading">
+          <div>
+            <p class="section-kicker">COMO LER OS DADOS</p>
+            <h2>Critérios e limitações</h2>
+          </div>
+          <span class="methodology-tag">Dados fornecidos · 2005–2015</span>
+        </div>
+        <div class="methodology-grid">
+          <div>
+            <h3>Participação não significa pessoas únicas</h3>
+            <p>O mapa soma <em>NU_PARTICIPANTES</em> nas observações escola-ano. Portanto, o total é de participações acumuladas, e uma pessoa que tenha participado em anos diferentes pode estar representada mais de uma vez.</p>
+          </div>
+          <div>
+            <h3>Médias ponderadas</h3>
+            <p>Para cada estado e ano, a média é calculada por <em>Σ(média da escola × participantes) ÷ Σ(participantes)</em>, considerando apenas registros com nota disponível.</p>
+          </div>
+          <div>
+            <h3>Disponibilidade varia por indicador</h3>
+            <p>Ciências, Humanas, Linguagens e Matemática têm notas de 2009 a 2015; Média Total aparece de 2005 a 2007. Redação de 2008 está em uma faixa numérica muito diferente e é excluída das comparações temporais. NU_MEDIA_OBJ só aparece em 2008 e não entra no seletor.</p>
+          </div>
+          <div>
+            <h3>Registros do arquivo</h3>
+            <p id="data-quality-note">As observações são mantidas como fornecidas. Registros escola-ano repetidos não são removidos automaticamente.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>ENEM em perspectiva · análise exploratória de microdados agregados por escola</span>
+      <span>Execução local no navegador · D3.js + DuckDB-Wasm</span>
+    </footer>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
