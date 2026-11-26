@@ -1,0 +1,50 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>ENEM — Estado</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="style.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/d3@7"></script></head>
+<body>
+<main>
+ <div class="col" style="flex:1.2">
+  <div class="card-v d-flex align-items-center gap-2 flex-wrap">
+   <select id="uf" class="form-select form-select-sm w-auto"></select>
+   <select id="metric" class="form-select form-select-sm w-auto"></select>
+   <select id="y0" class="form-select form-select-sm w-auto"></select>→<select id="y1" class="form-select form-select-sm w-auto"></select>
+   <div id="crumb" class="small ms-auto"></div>
+  </div>
+  <div class="card-v overflow-auto" style="flex:1"><table class="table table-sm table-hover mb-0"><thead id="thead" class="sticky-top bg-white"></thead><tbody id="tbody"></tbody></table></div>
+ </div>
+ <div class="col">
+  <div class="card-v" id="bar" style="flex:1"></div>
+  <div class="card-v" id="line" style="flex:1"></div>
+ </div>
+</main>
+<script src="js/common.js"></script>
+<script>
+sidebar('uf');
+const $=id=>document.getElementById(id);
+let D,mun=null,esc=null;
+YEARS.forEach(y=>{$('y0').add(new Option(y,y));$('y1').add(new Option(y,y))});$('y0').value=2009;$('y1').value=2015;
+Object.entries(METRICS).forEach(([k,v])=>$('metric').add(new Option(v,k)));
+Object.values(UF_NAME).sort().forEach(u=>$('uf').add(new Option(u,u)));
+$('uf').value=new URLSearchParams(location.search).get('uf')||'RJ';
+$('uf').onchange=()=>{mun=esc=null;draw()};
+['y0','y1','metric'].forEach(i=>$(i).onchange=draw);
+loadData().then(d=>{D=d;draw()});
+function draw(){
+  const k=$('metric').value,a=+$('y0').value,b=+$('y1').value,lo=Math.min(a,b),hi=Math.max(a,b),u=$('uf').value;
+  const inUF=D.filter(r=>r.uf==u),inMun=mun?inUF.filter(r=>r.cod_mun==mun.cod):inUF;
+  const scope=esc?inMun.filter(r=>r.cod_esc==esc.cod):inMun;
+  $('crumb').innerHTML=`<span class="crumb" onclick="mun=esc=null;draw()">${u}</span>`+(mun?` › <span class="crumb" onclick="esc=null;draw()">${mun.nome}</span>`:'')+(esc?` › ${esc.nome}`:'');
+  // tabela: cidades (nível estado) ou escolas (nível cidade)
+  const byCity=!mun,key=byCity?'cod_mun':'cod_esc',name=byCity?'mun':'escola';
+  const rows=[...d3.group(inMun,r=>r[key])].map(([c,v])=>{const f=(y)=>med(v.filter(r=>r.ano==y),k);
+    return{cod:c,nome:v[0][name],n:d3.sum(v.filter(r=>r.ano==hi),r=>r.n),a:f(lo),b:f(hi)}}).filter(r=>r.b!=null).sort((x,y)=>y.b-x.b);
+  $('thead').innerHTML=`<tr><th>#</th><th>${byCity?'Cidade':'Escola'}</th><th>Alunos ${hi}</th><th>${lo}</th><th>${hi}</th><th></th></tr>`;
+  $('tbody').innerHTML='';
+  d3.select('#tbody').selectAll('tr').data(rows).join('tr').classed('table-success',r=>esc&&r.cod==esc.cod)
+   .html((r,i)=>`<td>${i+1}</td><td>${r.nome}</td><td>${r.n.toLocaleString('pt-BR')}</td><td>${r.a?.toFixed(1)??'–'}</td><td>${r.b.toFixed(1)}</td>
+     <td style="color:${r.a==null?'#999':r.b>=r.a?'#1f5fd0':'#d02020'}">${r.a==null?'':r.b>=r.a?'▲':'▼'}</td>`)
+   .on('click',(e,r)=>{byCity?mun=r:esc=r;draw()});
+  barChart('#bar',['GERAL','CN','CH','LP','MT','RED'].map(m=>({k:m,a:med(scope.filter(r=>r.ano==lo),m),b:med(scope.filter(r=>r.ano==hi),m)})),lo,hi);
+  lineChart('#line',YEARS.map(y=>({ano:y,v:med(scope.filter(r=>r.ano==y),k)})),`${METRICS[k].split(' (')[0]} — ${esc?esc.nome:mun?mun.nome:u}`);
+}
+</script></body></html>
