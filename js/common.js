@@ -5,8 +5,6 @@ const YEARS=d3.range(2009,2016);
 const tip=d3.select('body').append('div').attr('class','tip');
 const showTip=(e,h)=>tip.style('display','block').html(h).style('left',e.clientX+12+'px').style('top',e.clientY+12+'px');
 const hideTip=()=>tip.style('display','none');
-const med=(a,k)=>d3.median(a,d=>d[k]);
-const loadData=()=>d3.csv('data/enem.csv',d3.autoType);
 function sidebar(on){
   document.body.insertAdjacentHTML('afterbegin',`<nav id="side" class="navbar-nav">
   <a href="index.html" class="${on=='home'?'on':''}"><span class="ic">🗺</span>Visão geral</a>
@@ -30,6 +28,7 @@ function lineChart(sel,pts,label){ // pts: [{ano,v}]
   const el=d3.select(sel).html(''),{width:W,height:H}=el.node().getBoundingClientRect(),m={t:24,r:12,b:22,l:34};
   const svg=el.append('svg').attr('viewBox',`0 0 ${W} ${H}`);
   const x=d3.scaleLinear([2009,2015],[m.l,W-m.r]),v=pts.filter(p=>p.v!=null);
+  if(!v.length){el.append('div').attr('class','text-muted small p-3').text('Sem dados para este filtro');return}
   const y=d3.scaleLinear(d3.extent(v,p=>p.v).map((e,i)=>e+(i?10:-10)),[H-m.b,m.t]);
   svg.append('g').attr('class','axis').attr('transform',`translate(0,${H-m.b})`).call(d3.axisBottom(x).ticks(7).tickFormat(d3.format('d')));
   svg.append('g').attr('class','axis').attr('transform',`translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5));

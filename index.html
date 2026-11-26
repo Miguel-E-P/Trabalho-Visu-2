@@ -3,6 +3,7 @@
 <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
 <link href="style.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/d3@7"></script></head>
 <body>
+<div id="loading">Carregando…</div>
 <main>
  <div class="col" style="flex:1.5">
   <div class="card-v" id="mapbox"><span id="eye" title="Mostrar/ocultar setas">👁</span><div id="map" style="height:100%"></div></div>
@@ -14,46 +15,59 @@
   </div>
  </div>
  <div class="col">
-  <div class="card-v"><select id="metric" class="form-select form-select-sm"></select></div>
+  <div class="card-v d-flex gap-2 align-items-center"><select id="metric" class="form-select form-select-sm" style="max-width:70%"></select></div>
   <div class="card-v" id="bar" style="flex:1"></div>
   <div class="card-v" id="line" style="flex:1"></div>
  </div>
 </main>
 <script src="js/common.js"></script>
-<script>
+<script type="module">
+import{initDB,q,where,aggAll,filterPanel,loadState,saveState}from'./js/db.js';
 sidebar('home');
-let D,GEO,sel=null,arrows=true;
-const $=id=>document.getElementById(id);
+const $=id=>document.getElementById(id),S=loadState();
+let GEO,C,sel=null,arrows=true,tok=0;
 YEARS.forEach(y=>{$('y0').add(new Option(y,y));$('y1').add(new Option(y,y))});
-$('y0').value=2009;$('y1').value=2015;
-Object.entries(METRICS).forEach(([k,v])=>$('metric').add(new Option(v,k)));
+$('y0').value=S.y0;$('y1').value=S.y1;
+Object.entries(METRICS).forEach(([k,v])=>$('metric').add(new Option(v,k)));$('metric').value=S.metric;
+filterPanel($('metric').parentElement,S,load);
 $('eye').onclick=()=>{arrows=!arrows;$('eye').classList.toggle('off',!arrows);d3.selectAll('.arr').style('display',arrows?null:'none')};
-['y0','y1','metric'].forEach(i=>$(i).onchange=draw);
-Promise.all([loadData(),d3.json('https://raw.githubusercontent.com/codeforgermany/click_that_hood/main/public/data/brazil-states.geojson')]).then(([d,g])=>{D=d;GEO=g;draw()});
+['y0','y1','metric'].forEach(i=>$(i).onchange=()=>{S.y0=+$('y0').value;S.y1=+$('y1').value;S.metric=$('metric').value;saveState(S);draw()});
 const uf=f=>f.properties.sigla||UF_NAME[f.properties.name];
+// DuckDB: uma consulta por UF×ano e outra para o Brasil; período, nota e hover usam esse cache
+async function load(){
+  const t=++tok;$('loading').style.display='flex';$('loading').textContent='Consultando…';
+  const w=where(S),a=aggAll(S);
+  const [uy,br]=await Promise.all([
+    q(`SELECT uf,ano,${a},CAST(SUM(n) AS DOUBLE) n FROM enem WHERE ${w} GROUP BY uf,ano`),
+    q(`SELECT ano,${a},CAST(SUM(n) AS DOUBLE) n FROM enem WHERE ${w} GROUP BY ano`)]);
+  if(t!=tok)return;
+  C={uf:d3.rollup(uy,r=>r[0],r=>r.uf,r=>r.ano),br:d3.rollup(br,r=>r[0],r=>r.ano)};
+  $('loading').style.display='none';draw();
+}
 function draw(){
-  const y0=+$('y0').value,y1=+$('y1').value,k=$('metric').value,lo=Math.min(y0,y1),hi=Math.max(y0,y1);
-  const part=d3.rollup(D.filter(r=>r.ano>=lo&&r.ano<=hi),a=>d3.sum(a,r=>r.n),r=>r.uf);
-  const mAt=(u,y)=>med(D.filter(r=>r.ano==y&&(!u||r.uf==u)),k);
-  const vals=[...part.values()].sort(d3.ascending),q=d3.scaleQuantile(vals,GREENS);
-  $('legend').innerHTML='Alunos '+GREENS.map((c,i)=>`<i style="background:${c}" title="${q.invertExtent(c).map(Math.round).join('–')}"></i>`).join('');
+  const lo=Math.min(S.y0,S.y1),hi=Math.max(S.y0,S.y1),k=S.metric;
+  const part=new Map([...C.uf].map(([u,m])=>[u,d3.sum([...m],([y,r])=>y>=lo&&y<=hi?r.n:0)]));
+  const vals=[...part.values()].sort(d3.ascending),q5=d3.scaleQuantile(vals,GREENS);
+  $('legend').innerHTML='Alunos '+GREENS.map(c=>`<i style="background:${c}" title="${q5.invertExtent(c).map(Math.round).join('–')}"></i>`).join('');
   const el=d3.select('#map').html(''),{width:W,height:H}=el.node().getBoundingClientRect();
-  const proj=d3.geoMercator().fitSize([W,H],GEO),path=d3.geoPath(proj);
+  const path=d3.geoPath(d3.geoMercator().fitSize([W,H],GEO));
   const svg=el.append('svg').attr('viewBox',`0 0 ${W} ${H}`);
-  svg.selectAll('path').data(GEO.features).join('path').attr('class',f=>'uf'+(uf(f)==sel?' sel':'')).attr('d',path)
-   .attr('fill',f=>part.has(uf(f))?q(part.get(uf(f))):'#eee')
-   .on('mousemove',(e,f)=>{showTip(e,`<b>${uf(f)}</b><br>Alunos: ${(part.get(uf(f))||0).toLocaleString('pt-BR')}`);if(sel!=uf(f)){sel=uf(f);charts()}}).on('mouseleave',()=>{hideTip();sel=null;charts()})
-   .on('click',(e,f)=>location.href='estado.html?uf='+uf(f));
+  svg.selectAll('path').data(GEO.features).join('path').attr('class','uf').attr('d',path)
+   .attr('fill',f=>part.get(uf(f))?q5(part.get(uf(f))):'#eee')
+   .on('mousemove',(e,f)=>{showTip(e,`<b>${uf(f)}</b><br>Alunos: ${(part.get(uf(f))||0).toLocaleString('pt-BR')}`);if(sel!=uf(f)){sel=uf(f);charts()}})
+   .on('mouseleave',()=>{hideTip();sel=null;charts()}).on('click',(e,f)=>location.href='estado.html?uf='+uf(f));
   svg.selectAll('.arr').data(GEO.features).join('text').attr('class','arr').attr('transform',f=>`translate(${path.centroid(f)})`)
    .attr('text-anchor','middle').attr('dy','.35em').attr('font-size',16).attr('pointer-events','none').style('display',arrows?null:'none')
-   .each(function(f){const a=mAt(uf(f),lo),b=mAt(uf(f),hi);if(a==null||b==null||a==b)return;const up=b>a;d3.select(this).text(up?'▲':'▼').attr('fill',up?'#1f5fd0':'#d02020')});
+   .each(function(f){const m=C.uf.get(uf(f)),a=m?.get(lo)?.[k],b=m?.get(hi)?.[k];if(a==null||b==null||a==b)return;const up=b>a;d3.select(this).text(up?'▲':'▼').attr('fill',up?'#1f5fd0':'#d02020')});
   charts();
 }
 function charts(){
-  const y0=+$('y0').value,y1=+$('y1').value,k=$('metric').value,lo=Math.min(y0,y1),hi=Math.max(y0,y1);
-  const mAt=(u,y)=>med(D.filter(r=>r.ano==y&&(!u||r.uf==u)),k);
-  const ks=Object.keys(METRICS).filter(x=>x!='GERAL'),s=sel;
-  barChart('#bar',['GERAL',...ks].map(m=>({k:m,a:med(D.filter(r=>r.ano==lo&&(!s||r.uf==s)),m),b:med(D.filter(r=>r.ano==hi&&(!s||r.uf==s)),m)})),lo,hi);
-  lineChart('#line',YEARS.map(y=>({ano:y,v:mAt(s,y)})),`${METRICS[k].split(' (')[0]} — ${s||'Brasil'} (mediana)`);
+  const lo=Math.min(S.y0,S.y1),hi=Math.max(S.y0,S.y1),k=S.metric,src=sel?C.uf.get(sel):C.br;
+  barChart('#bar',Object.keys(METRICS).map(m=>({k:m,a:src?.get(lo)?.[m],b:src?.get(hi)?.[m]})),lo,hi);
+  lineChart('#line',YEARS.map(y=>({ano:y,v:src?.get(y)?.[k]})),`${METRICS[k].split(' (')[0]} — ${sel||'Brasil'} (${S.w?'média ponderada':'mediana'})`);
 }
+try{
+  const [g]=await Promise.all([d3.json('https://raw.githubusercontent.com/codeforgermany/click_that_hood/main/public/data/brazil-states.geojson'),initDB(m=>$('loading').textContent=m)]);
+  GEO=g;await load();
+}catch(e){$('loading').textContent='Erro: '+e.message;console.error(e)}
 </script></body></html>
