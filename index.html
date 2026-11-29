@@ -11,7 +11,7 @@
    <span class="small">Período</span>
    <select id="y0" class="form-select form-select-sm w-auto"></select><span>→</span><select id="y1" class="form-select form-select-sm w-auto"></select>
    <div class="legend ms-auto" id="legend"></div>
-   <span class="small"><span style="color:#1f5fd0">▲</span> subiu <span style="color:#d02020">▼</span> caiu</span>
+   <span class="small"><span id="key-up"></span> subiu <span id="key-down"></span> caiu</span>
   </div>
  </div>
  <div class="col">
@@ -39,6 +39,7 @@
 <script type="module">
 import{initDB,q,where,agg,aggAll,filterPanel,loadState,saveState}from'./js/db.js';
 sidebar();
+document.getElementById('key-up').innerHTML=triIcon(true);document.getElementById('key-down').innerHTML=triIcon(false);
 const $=id=>document.getElementById(id),S=loadState(),P=['','s-'];
 let GEO,C,sel=null,arrows=true,tok=0,stok=0,homeStale=true,view='home',curUF='RJ',mun=null,esc=null;
 // seletores das duas telas (ids com prefixo s- na segunda), sempre espelhando S
@@ -87,15 +88,15 @@ function draw(){
    .attr('fill',f=>part.get(uf(f))?q5(part.get(uf(f))):'#eee')
    .on('mousemove',(e,f)=>{showTip(e,`<b>${uf(f)}</b><br>Alunos: ${(part.get(uf(f))||0).toLocaleString('pt-BR')}`);if(sel!=uf(f)){sel=uf(f);charts()}})
    .on('mouseleave',()=>{hideTip();sel=null;charts()}).on('click',(e,f)=>location.hash='#estado/'+uf(f));
-  svg.selectAll('.arr').data(GEO.features).join('text').attr('class','arr').attr('transform',f=>`translate(${path.centroid(f)})`)
-   .attr('text-anchor','middle').attr('dy','.35em').attr('font-size',16).attr('pointer-events','none').style('display',arrows?null:'none')
-   .each(function(f){const m=C.uf.get(uf(f)),a=m?.get(lo)?.[k],b=m?.get(hi)?.[k];if(a==null||b==null||a==b)return;const up=b>a;d3.select(this).text(up?'▲':'▼').attr('fill',up?'#1f5fd0':'#d02020')});
+  svg.selectAll('.arr').data(GEO.features).join('g').attr('class','arr').attr('transform',f=>`translate(${path.centroid(f)})`)
+   .attr('pointer-events','none').style('display',arrows?null:'none')
+   .each(function(f){const m=C.uf.get(uf(f)),a=m?.get(lo)?.[k],b=m?.get(hi)?.[k];if(a==null||b==null||a==b)return;d3.select(this).html(triLayers(b>a))});
   charts();
 }
 function charts(){
   const lo=Math.min(S.y0,S.y1),hi=Math.max(S.y0,S.y1),k=S.metric,src=sel?C.uf.get(sel):C.br;
   barChart('#bar',Object.keys(METRICS).map(m=>({k:m,a:src?.get(lo)?.[m],b:src?.get(hi)?.[m]})),lo,hi);
-  lineChart('#line',YEARS.map(y=>({ano:y,v:src?.get(y)?.[k]})),`${METRICS[k].split(' (')[0]} — ${sel||'Brasil'} (${S.w?'média ponderada':'mediana'})`);
+  lineChart('#line',YEARS.filter(y=>y>=lo&&y<=hi).map(y=>({ano:y,v:src?.get(y)?.[k]})),`${METRICS[k].split(' (')[0]} — ${sel||'Brasil'} (${S.w?'média ponderada':'mediana'})`);
 }
 
 // ---- Tela 2: ranking de cidades/escolas + gráficos do recorte (estado → cidade → escola)
@@ -114,11 +115,11 @@ async function drawState(){
   $('tbody').innerHTML='';
   d3.select('#tbody').selectAll('tr').data(rows).join('tr').classed('table-success',r=>esc&&r.cod==esc.cod)
    .html((r,i)=>`<td>${i+1}</td><td>${r.nome}</td><td>${r.n.toLocaleString('pt-BR')}</td><td>${r.a?.toFixed(1)??'–'}</td><td>${r.b.toFixed(1)}</td>
-     <td style="color:${r.a==null?'#999':r.b>=r.a?'#1f5fd0':'#d02020'}">${r.a==null?'':r.b>=r.a?'▲':'▼'}</td>`)
+     <td>${r.a==null||r.a===r.b?'':triIcon(r.b>r.a)}</td>`)
    .on('click',(e,r)=>{byCity?mun=r:esc=r;drawState()});
   const by=new Map(ser.map(r=>[r.ano,r]));
   barChart('#sbar',Object.keys(METRICS).map(m=>({k:m,a:by.get(lo)?.[m],b:by.get(hi)?.[m]})),lo,hi);
-  lineChart('#sline',YEARS.map(y=>({ano:y,v:by.get(y)?.[k]})),`${METRICS[k].split(' (')[0]} — ${esc?esc.nome:mun?mun.nome:u} (${S.w?'média ponderada':'mediana'})`);
+  lineChart('#sline',YEARS.filter(y=>y>=lo&&y<=hi).map(y=>({ano:y,v:by.get(y)?.[k]})),`${METRICS[k].split(' (')[0]} — ${esc?esc.nome:mun?mun.nome:u} (${S.w?'média ponderada':'mediana'})`);
 }
 
 // DuckDB-Wasm e GeoJSON são carregados uma única vez, na abertura da aplicação

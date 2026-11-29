@@ -12,13 +12,17 @@ export async function initDB(msg=()=>{}){
   const db=new duckdb.AsyncDuckDB(new duckdb.ConsoleLogger(duckdb.LogLevel.WARNING),new Worker(url));
   await db.instantiate(b.mainModule,b.pthreadWorker);URL.revokeObjectURL(url);
   msg('Baixando o CSV completo…');
-  await db.registerFileBuffer('enem.csv',new Uint8Array(await(await fetch('data/MICRODADOS_ENEM_ESCOLA.csv')).arrayBuffer()));
+  const res=await fetch('data/MICRODADOS_ENEM_ESCOLA.csv');
+  if(!res.ok)throw new Error(`não foi possível abrir data/MICRODADOS_ENEM_ESCOLA.csv (HTTP ${res.status})`);
+  await db.registerFileBuffer('enem.csv',new Uint8Array(await res.arrayBuffer()));
   conn=await db.connect();msg('Carregando tabela…');
   await conn.query(`CREATE TABLE enem AS SELECT NU_ANO ano,SG_UF_ESCOLA uf,CO_MUNICIPIO_ESCOLA cod_mun,NO_MUNICIPIO_ESCOLA mun,
     CO_ESCOLA_EDUCACENSO cod_esc,NO_ESCOLA_EDUCACENSO escola,TP_DEPENDENCIA_ADM_ESCOLA dep,TP_LOCALIZACAO_ESCOLA loc,PORTE_ESCOLA porte,
     NU_PARTICIPANTES n,NU_MEDIA_CN CN,NU_MEDIA_CH CH,NU_MEDIA_LP LP,NU_MEDIA_MT MT,NU_MEDIA_RED RED,
     (NU_MEDIA_CN+NU_MEDIA_CH+NU_MEDIA_LP+NU_MEDIA_MT+NU_MEDIA_RED)/5 GERAL
-    FROM read_csv('enem.csv',delim=';',header=true,sample_size=-1,types={'INSE':'VARCHAR'})`);
+    FROM read_csv('enem.csv',delim=';',header=true,sample_size=-1,types={'INSE':'VARCHAR'})
+    -- uma linha por escola e ano: em duplicatas, fica a de mais participantes
+    QUALIFY row_number() OVER (PARTITION BY CO_ESCOLA_EDUCACENSO,NU_ANO ORDER BY NU_PARTICIPANTES DESC)=1`);
 }
 export async function q(sql){
   const rows=(await conn.query(sql)).toArray().map(r=>r.toJSON());
@@ -40,7 +44,7 @@ export function filterPanel(host,S,onChange,pre='f'){
    <label>Dependência</label><select id="${pre}-dep" class="form-select form-select-sm">${opt([['','Todas'],[1,'Federal'],[2,'Estadual'],[3,'Municipal'],[4,'Privada']],S.dep)}</select>
    <label>Localização</label><select id="${pre}-loc" class="form-select form-select-sm">${opt([['','Todas'],[1,'Urbana'],[2,'Rural']],S.loc)}</select>
    <label>Porte</label><select id="${pre}-porte" class="form-select form-select-sm">${opt([['','Todos'],...PORTES.map(p=>[p,p])],S.porte)}</select>
-   <label>Mín. participantes por escola/ano</label><select id="${pre}-min" class="form-select form-select-sm">${opt([0,10,30,50,100].map(x=>[x,x||'Sem mínimo']),S.min)}</select>
+   <label>Mín. participantes por escola/ano</label><select id="${pre}-min" class="form-select form-select-sm">${opt([0,30,50,100].map(x=>[x,x||'Sem mínimo']),S.min)}</select>
    <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="${pre}-w"${S.w?' checked':''}><label class="form-check-label" for="${pre}-w">Ponderar por participantes</label></div>
    <small class="text-muted">Desligado: mediana entre escolas.</small></div>`);
   const g=id=>host.querySelector(`#${pre}-${id}`);
