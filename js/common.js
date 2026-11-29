@@ -5,10 +5,10 @@ const YEARS=d3.range(2009,2016);
 const tip=d3.select('body').append('div').attr('class','tip');
 const showTip=(e,h)=>tip.style('display','block').html(h).style('left',e.clientX+12+'px').style('top',e.clientY+12+'px');
 const hideTip=()=>tip.style('display','none');
-function sidebar(on){
+function sidebar(){
   document.body.insertAdjacentHTML('afterbegin',`<nav id="side" class="navbar-nav">
-  <a href="index.html" class="${on=='home'?'on':''}"><span class="ic">🗺</span>Visão geral</a>
-  <a href="estado.html" class="${on=='uf'?'on':''}"><span class="ic">🏫</span>Estado → Escolas</a></nav>`);
+  <a href="#home"><span class="ic">🗺</span>Visão geral</a>
+  <a href="#estado"><span class="ic">🏫</span>Estado → Escolas</a></nav>`);
 }
 function barChart(sel,rows,y0,y1){ // rows: [{k,a,b}]
   const el=d3.select(sel).html(''),{width:W,height:H}=el.node().getBoundingClientRect(),m={t:24,r:8,b:22,l:34};

@@ -33,17 +33,20 @@ export const where=S=>['CN IS NOT NULL AND CH IS NOT NULL AND LP IS NOT NULL AND
 export const agg=(S,c)=>S.w?`SUM(${c}*n)/SUM(n::DOUBLE)`:`median(${c})`;
 export const aggAll=S=>['GERAL','CN','CH','LP','MT','RED'].map(c=>`${agg(S,c)} AS ${c}`).join(',');
 
-export function filterPanel(host,S,onChange){
+export function filterPanel(host,S,onChange,pre='f'){
   const opt=(arr,v)=>arr.map(([a,b])=>`<option value="${a}"${a==v?' selected':''}>${b}</option>`).join('');
-  host.insertAdjacentHTML('beforeend',`<button id="fbtn" class="btn btn-sm btn-outline-success ms-auto" title="Filtros">⚙ Filtros</button>
-  <div id="fpanel" class="fpanel d-none">
-   <label>Dependência</label><select id="f-dep" class="form-select form-select-sm">${opt([['','Todas'],[1,'Federal'],[2,'Estadual'],[3,'Municipal'],[4,'Privada']],S.dep)}</select>
-   <label>Localização</label><select id="f-loc" class="form-select form-select-sm">${opt([['','Todas'],[1,'Urbana'],[2,'Rural']],S.loc)}</select>
-   <label>Porte</label><select id="f-porte" class="form-select form-select-sm">${opt([['','Todos'],...PORTES.map(p=>[p,p])],S.porte)}</select>
-   <label>Mín. participantes por escola/ano</label><select id="f-min" class="form-select form-select-sm">${opt([0,10,30,50,100].map(x=>[x,x||'Sem mínimo']),S.min)}</select>
-   <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="f-w"${S.w?' checked':''}><label class="form-check-label" for="f-w">Ponderar por participantes</label></div>
+  host.insertAdjacentHTML('beforeend',`<button id="${pre}-btn" class="btn btn-sm btn-outline-success ms-auto" title="Filtros">⚙ Filtros</button>
+  <div id="${pre}-panel" class="fpanel d-none">
+   <label>Dependência</label><select id="${pre}-dep" class="form-select form-select-sm">${opt([['','Todas'],[1,'Federal'],[2,'Estadual'],[3,'Municipal'],[4,'Privada']],S.dep)}</select>
+   <label>Localização</label><select id="${pre}-loc" class="form-select form-select-sm">${opt([['','Todas'],[1,'Urbana'],[2,'Rural']],S.loc)}</select>
+   <label>Porte</label><select id="${pre}-porte" class="form-select form-select-sm">${opt([['','Todos'],...PORTES.map(p=>[p,p])],S.porte)}</select>
+   <label>Mín. participantes por escola/ano</label><select id="${pre}-min" class="form-select form-select-sm">${opt([0,10,30,50,100].map(x=>[x,x||'Sem mínimo']),S.min)}</select>
+   <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" id="${pre}-w"${S.w?' checked':''}><label class="form-check-label" for="${pre}-w">Ponderar por participantes</label></div>
    <small class="text-muted">Desligado: mediana entre escolas.</small></div>`);
-  host.querySelector('#fbtn').onclick=()=>host.querySelector('#fpanel').classList.toggle('d-none');
-  const bind=(id,k,f=v=>v)=>host.querySelector(id).onchange=e=>{S[k]=f(e.target);saveState(S);onChange()};
-  bind('#f-dep','dep',t=>t.value);bind('#f-loc','loc',t=>t.value);bind('#f-porte','porte',t=>t.value);bind('#f-min','min',t=>+t.value);bind('#f-w','w',t=>t.checked);
+  const g=id=>host.querySelector(`#${pre}-${id}`);
+  g('btn').onclick=()=>g('panel').classList.toggle('d-none');
+  const bind=(id,k,f)=>g(id).onchange=e=>{S[k]=f(e.target);saveState(S);onChange()};
+  bind('dep','dep',t=>t.value);bind('loc','loc',t=>t.value);bind('porte','porte',t=>t.value);bind('min','min',t=>+t.value);bind('w','w',t=>t.checked);
+  // devolve uma função que atualiza o painel a partir de S (usada ao trocar de tela)
+  return()=>{g('dep').value=S.dep;g('loc').value=S.loc;g('porte').value=S.porte;g('min').value=S.min;g('w').checked=S.w};
 }
