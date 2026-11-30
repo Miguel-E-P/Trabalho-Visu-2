@@ -4,6 +4,7 @@
 <link href="style.css" rel="stylesheet"><script src="https://cdn.jsdelivr.net/npm/d3@7"></script></head>
 <body>
 <div id="loading">Carregando…</div>
+<!-- Tela 1: mapa do Brasil + gráficos. Tela 2 (mais abaixo): ranking de cidades e escolas de um estado. Só uma aparece por vez -->
 <main id="v-home" hidden>
  <div class="col" style="flex:1.5">
   <div class="card-v" id="mapbox"><span id="eye" title="Mostrar/ocultar setas">👁</span><div id="map" style="height:100%"></div></div>
@@ -40,18 +41,29 @@
 import{initDB,q,where,agg,aggAll,filterPanel,loadState,saveState}from'./js/db.js';
 sidebar();
 document.getElementById('key-up').innerHTML=triIcon(true);document.getElementById('key-down').innerHTML=triIcon(false);
+// S = estado dos filtros (período, nota, dependência...), compartilhado pelas duas telas
+// P = prefixos dos ids: '' na tela 1 e 's-' na tela 2
+// sel = estado sob o mouse no mapa; mun/esc = cidade e escola escolhidas na tela 2
+// tok/stok = contadores pra descartar consultas antigas que terminam depois das novas
+// homeStale = os dados da tela 1 estão desatualizados e precisam ser recarregados
 const $=id=>document.getElementById(id),S=loadState(),P=['','s-'];
 let GEO,C,sel=null,arrows=true,tok=0,stok=0,homeStale=true,view='home',curUF='RJ',mun=null,esc=null;
 // seletores das duas telas (ids com prefixo s- na segunda), sempre espelhando S
 P.forEach(p=>{YEARS.forEach(y=>{$(p+'y0').add(new Option(y,y));$(p+'y1').add(new Option(y,y))});Object.entries(METRICS).forEach(([k,v])=>$(p+'metric').add(new Option(v,k)))});
 Object.values(UF_NAME).sort().forEach(u=>$('s-uf').add(new Option(u,u)));
+// copia o estado S pros seletores das duas telas
 const syncTop=()=>P.forEach(p=>{$(p+'y0').value=S.y0;$(p+'y1').value=S.y1;$(p+'metric').value=S.metric});
+// mexer em período ou nota na tela 1 ou na 2 atualiza S e redesenha a tela que está aberta
+// (não precisa consultar o banco de novo na tela 1: o cache já tem todos os anos)
 P.forEach(p=>['y0','y1','metric'].forEach(i=>$(p+i).onchange=()=>{S.y0=+$(p+'y0').value;S.y1=+$(p+'y1').value;S.metric=$(p+'metric').value;saveState(S);syncTop();view=='home'?draw():drawState()}));
 $('s-uf').onchange=()=>{location.hash='#estado/'+$('s-uf').value};
+// um painel de filtros em cada tela; syncs guarda as funções que atualizam cada um
 const syncs=[filterPanel($('metric').parentElement,S,onFilter,'h'),filterPanel($('crumb').parentElement,S,onFilter,'s')];
 const syncPanels=()=>syncs.forEach(f=>f());
+// filtro mudou: os dados em cache da tela 1 não valem mais
 function onFilter(){homeStale=true;syncPanels();view=='home'?load():drawState()}
 $('eye').onclick=()=>{arrows=!arrows;$('eye').classList.toggle('off',!arrows);d3.selectAll('.arr').style('display',arrows?null:'none')};
+// sigla do estado: vem do GeoJSON, ou do nome se a sigla não existir lá
 const uf=f=>f.properties.sigla||UF_NAME[f.properties.name];
 
 // Roteador por hash (#home, #estado/RJ): trocar de tela não recarrega a página nem o DuckDB
@@ -59,9 +71,11 @@ async function route(){
   const[v,u]=location.hash.slice(1).split('/');hideTip();
   view=v=='estado'?'state':'home';
   $('v-home').hidden=view!='home';$('v-state').hidden=view!='state';
+  // destaca o item certo da barra lateral
   document.querySelectorAll('#side a').forEach(a=>a.classList.toggle('on',a.getAttribute('href')=='#'+(view=='home'?'home':'estado')));
   syncTop();syncPanels();
   if(view=='home'){sel=null;(homeStale||!C)?await load():draw()}
+  // se mudou de estado, zera a cidade e a escola que estavam escolhidas
   else{const nu=u||curUF;if(nu!=curUF){mun=esc=null;curUF=nu}$('s-uf').value=curUF;await drawState()}
 }
 addEventListener('hashchange',route);
@@ -72,27 +86,34 @@ async function load(){
   const[uy,br]=await Promise.all([
     q(`SELECT uf,ano,${a},CAST(SUM(n) AS DOUBLE) n FROM enem WHERE ${w} GROUP BY uf,ano`),
     q(`SELECT ano,${a},CAST(SUM(n) AS DOUBLE) n FROM enem WHERE ${w} GROUP BY ano`)]);
+  // se o usuário mexeu num filtro enquanto isso rodava, essa resposta já é velha: descarta
   if(t!=tok)return;
+  // C.uf[uf][ano] e C.br[ano] -> linha com todas as notas daquele recorte
   C={uf:d3.rollup(uy,r=>r[0],r=>r.uf,r=>r.ano),br:d3.rollup(br,r=>r[0],r=>r.ano)};
   homeStale=false;draw();
 }
 function draw(){
-  const lo=Math.min(S.y0,S.y1),hi=Math.max(S.y0,S.y1),k=S.metric;
+  const lo=Math.min(S.y0,S.y1),hi=Math.max(S.y0,S.y1),k=S.metric; // lo/hi: garante que o início venha antes do fim, mesmo se o usuário inverter
+  // total de alunos de cada estado no período, que é o que pinta o mapa
   const part=new Map([...C.uf].map(([u,m])=>[u,d3.sum([...m],([y,r])=>y>=lo&&y<=hi?r.n:0)]));
+  // quantis: cada cor cobre mais ou menos o mesmo número de estados, senão SP engoliria o resto da escala
   const vals=[...part.values()].sort(d3.ascending),q5=d3.scaleQuantile(vals,GREENS);
   $('legend').innerHTML='Alunos '+GREENS.map(c=>`<i style="background:${c}" title="${q5.invertExtent(c).map(Math.round).join('–')}"></i>`).join('');
   const el=d3.select('#map').html(''),{width:W,height:H}=el.node().getBoundingClientRect();
   const path=d3.geoPath(d3.geoMercator().fitSize([W,H],GEO));
   const svg=el.append('svg').attr('viewBox',`0 0 ${W} ${H}`);
   svg.selectAll('path').data(GEO.features).join('path').attr('class','uf').attr('d',path)
-   .attr('fill',f=>part.get(uf(f))?q5(part.get(uf(f))):'#eee')
+   .attr('fill',f=>part.get(uf(f))?q5(part.get(uf(f))):'#eee') // cinza quando o estado não tem dado
+   // passar o mouse troca os gráficos da direita pro estado em questão (só redesenha quando muda de estado)
    .on('mousemove',(e,f)=>{showTip(e,`<b>${uf(f)}</b><br>Alunos: ${(part.get(uf(f))||0).toLocaleString('pt-BR')}`);if(sel!=uf(f)){sel=uf(f);charts()}})
    .on('mouseleave',()=>{hideTip();sel=null;charts()}).on('click',(e,f)=>location.hash='#estado/'+uf(f));
+  // uma seta no centro de cada estado comparando a nota do ano inicial com a do final
   svg.selectAll('.arr').data(GEO.features).join('g').attr('class','arr').attr('transform',f=>`translate(${path.centroid(f)})`)
    .attr('pointer-events','none').style('display',arrows?null:'none')
    .each(function(f){const m=C.uf.get(uf(f)),a=m?.get(lo)?.[k],b=m?.get(hi)?.[k];if(a==null||b==null||a==b)return;d3.select(this).html(triLayers(b>a))});
   charts();
 }
+// gráficos da direita: do estado sob o mouse, ou do Brasil quando não tem nenhum
 function charts(){
   const lo=Math.min(S.y0,S.y1),hi=Math.max(S.y0,S.y1),k=S.metric,src=sel?C.uf.get(sel):C.br;
   barChart('#bar',Object.keys(METRICS).map(m=>({k:m,a:src?.get(lo)?.[m],b:src?.get(hi)?.[m]})),lo,hi);
@@ -100,22 +121,29 @@ function charts(){
 }
 
 // ---- Tela 2: ranking de cidades/escolas + gráficos do recorte (estado → cidade → escola)
+// clique no "caminho" lá em cima: volta um nível (l=0 volta pro estado, l=1 pra cidade)
+// (fica no window porque o onclick do HTML gerado não enxerga o escopo do módulo)
 window.up=l=>{if(l<1)mun=null;esc=null;drawState()};
 async function drawState(){
   const t=++stok,k=S.metric,lo=Math.min(S.y0,S.y1),hi=Math.max(S.y0,S.y1),u=curUF;
+  // sem cidade escolhida a tabela lista cidades; com cidade escolhida, lista as escolas dela
   const byCity=!mun,key=byCity?'cod_mun':'cod_esc',name=byCity?'mun':'escola';
+  // base = recorte da tabela; scope = o mesmo recorte + a escola clicada, que é o que vai pros gráficos
   const base=`${where(S)} AND uf='${u}'`+(mun?` AND cod_mun=${mun.cod}`:''),scope=base+(esc?` AND cod_esc=${esc.cod}`:'');
   const[tab,ser]=await Promise.all([
     q(`SELECT ${key} cod,ANY_VALUE(${name}) nome,ano,${agg(S,k)} v,CAST(SUM(n) AS DOUBLE) n FROM enem WHERE ${base} AND ano IN (${lo},${hi}) GROUP BY ${key},ano`),
     q(`SELECT ano,${aggAll(S)} FROM enem WHERE ${scope} GROUP BY ano ORDER BY ano`)]);
-  if(t!=stok)return;
+  if(t!=stok)return; // mesma ideia do load(): ignora resposta atrasada
   $('crumb').innerHTML=`<span class="crumb" onclick="up(0)">${u}</span>`+(mun?` › <span class="crumb" onclick="up(1)">${mun.nome}</span>`:'')+(esc?` › ${esc.nome}`:'');
+  // junta as linhas do ano inicial (a) e do final (b); o ranking é pela nota do ano final
+  // e some quem não tem nota no ano final
   const rows=[...d3.group(tab,r=>r.cod)].map(([c,v])=>{const A=v.find(r=>r.ano==lo),B=v.find(r=>r.ano==hi);return{cod:c,nome:v[0].nome,n:B?.n??0,a:A?.v,b:B?.v}}).filter(r=>r.b!=null).sort((x,y)=>y.b-x.b);
   $('thead').innerHTML=`<tr><th>#</th><th>${byCity?'Cidade':'Escola'}</th><th>Alunos ${hi}</th><th>${lo}</th><th>${hi}</th><th></th></tr>`;
   $('tbody').innerHTML='';
   d3.select('#tbody').selectAll('tr').data(rows).join('tr').classed('table-success',r=>esc&&r.cod==esc.cod)
    .html((r,i)=>`<td>${i+1}</td><td>${r.nome}</td><td>${r.n.toLocaleString('pt-BR')}</td><td>${r.a?.toFixed(1)??'–'}</td><td>${r.b.toFixed(1)}</td>
      <td>${r.a==null||r.a===r.b?'':triIcon(r.b>r.a)}</td>`)
+   // clicar numa cidade entra nela; clicar numa escola seleciona ela pros gráficos
    .on('click',(e,r)=>{byCity?mun=r:esc=r;drawState()});
   const by=new Map(ser.map(r=>[r.ano,r]));
   barChart('#sbar',Object.keys(METRICS).map(m=>({k:m,a:by.get(lo)?.[m],b:by.get(hi)?.[m]})),lo,hi);
